@@ -4,7 +4,7 @@ name: Напоминания
 # в этом репо. Без Claude и без своих секретов: только GITHUB_TOKEN.
 on:
   schedule:
-    - cron: "17 4 * * 1"   # понедельник, 09:17 UTC+5
+    - cron: "17 4 * * 1"   # понедельник 04:17 UTC (06:17 по Иерусалиму)
   workflow_dispatch:
 
 permissions:
