@@ -70,14 +70,11 @@ jobs:
   # после слияния, с которым он конфликтует, иначе никто не развяжет —
   # развязчик зовётся только слиянием, а «Проверки PR» на PR с конфликтом
   # не запускаются, и ревьюер его не видит (DeluVremya#51, 07.10). Без
-  # конфликтов — только поиск, без Claude. Группа «resolver» общая с
-  # развязчиком проекта: два сразу не идут.
+  # конфликтов — только поиск, без Claude. По одному с развязчиком по
+  # слиянию — группой внутри resolver.yml, не здесь (Ш-225 Штаба).
   resolver:
     needs: executor
     if: ${{ !cancelled() }}
-    concurrency:
-      group: resolver
-      cancel-in-progress: false
     permissions:
       contents: write
       pull-requests: write
