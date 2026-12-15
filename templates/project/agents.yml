@@ -57,10 +57,9 @@ jobs:
 
   resolver:
     if: github.event_name == 'pull_request' && github.event.pull_request.merged == true
-    # По одному слиянию за раз; следующее ждёт.
-    concurrency:
-      group: resolver
-      cancel-in-progress: false
+    # Без группы на вызове (Ш-225 Штаба): развязки идут по одному группой
+    # внутри resolver.yml, а вызов держал бы группу и пока идёт очередь,
+    # разбуженная слиянием, — следующее слияние ждало бы её конца.
     permissions:
       contents: write
       pull-requests: write
