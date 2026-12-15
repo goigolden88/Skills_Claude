@@ -19,6 +19,7 @@ OVER=сверх-предела
 LIMIT_MARK='<!-- очередь: лимит -->'
 OWNER_MARK='<!-- очередь: не владелец -->'
 UNREAD_MARK='<!-- очередь: нет ответа -->'
+MUTUAL_MARK='<!-- очередь: взаимное ожидание'   # + « #N -->»: о какой задаче
 ACTIONS_BOT='github-actions[bot]'   # автор комментариев очереди
 
 out() { echo "$1=$2" >> "${GITHUB_OUTPUT:-/dev/null}"; }
@@ -35,6 +36,32 @@ ready_by() {
     --jq '.[] | select(.event == "labeled" and .label.name == "готово") | .actor.login') \
     || { echo "?"; return; }
   tail -n 1 <<< "$who"
+}
+
+# «После #N» — только из строки «Очередь: после #N[, #M и #K]» текста задачи
+# (ретро 26.11: Torg_Sin#114 ждал лишь первую из двух); в остальном тексте —
+# просто слова (ретро 05.11: #126 и #127 ждали друг друга 73 мин). Фильтр jq:
+# на входе текст задачи, на выходе номера через запятую.
+DEPS_JQ='[(. // "") | split("\n")[] | select(test("Очередь")) | scan("[Пп]осле((?:(?:\\s*,\\s*|\\s+и\\s+|\\s+)#[0-9]+)+)") | .[0] | scan("#([0-9]+)") | .[0]] | join(",")'
+
+# Ждёт ли задача $1 своей строкой «Очередь» задачу $2 (взаимное ожидание).
+# Сбой API — «нет»: обычное ожидание, как без этой проверки.
+waits_for() {
+  local deps
+  deps=$(gh api "repos/$REPO/issues/$1" --jq ".body | $DEPS_JQ" 2>/dev/null) || return 1
+  [[ ",$deps," == *",$2,"* ]]
+}
+
+# Взаимное ожидание: задача $1 ждёт $2, а $2 — её. Само не сдвинется —
+# сказать владельцу в задаче $1, один раз на пару (метка в комментарии).
+mutual_note() {
+  local mark="$MUTUAL_MARK #$2 -->" marked
+  marked=$(gh api --paginate "repos/$REPO/issues/$1/comments?per_page=100" \
+    --jq ".[] | select(.user.login == \"$ACTIONS_BOT\" and (.body | contains(\"$mark\"))) | .id" 2>/dev/null || echo "?")
+  if [ -n "$marked" ] || dry; then return 0; fi   # уже сказано, сбой API или проба
+  gh issue comment "$1" -R "$REPO" --body "Очередь задачу не берёт: она ждёт #$2 (строка «Очередь: после #$2»), а #$2 в своей строке «Очередь» ждёт эту задачу — друг друга они не дождутся. Решите, какая идёт первой, и уберите ссылку из строки «Очередь» другой; очередь проснётся при слиянии PR или новом «готово». @$OWNER
+
+$mark" > /dev/null || true
 }
 
 # Состояние задачи из строки «Очередь: после #N» (Ш-228 Штаба). Печатает
@@ -61,19 +88,16 @@ say "### Очередь"
 say ""
 
 # Кандидаты: «готово» без «в-работе» и «нужно-решение»; порядок — p1, p2, p3,
-# без p, при равных — старший issue. Строка: номер, метки, «после #N».
-# «После #N» — только из строки «Очередь: после #N[, #M и #K]» (ретро 26.11:
-# Torg_Sin#114 ждал лишь первую из двух); в остальном тексте —
-# просто слова (ретро 05.11: #126 и #127 ждали друг друга 73 мин).
+# без p, при равных — старший issue. Строка: номер, метки, «после #N» (DEPS_JQ).
 candidates=$(gh issue list -R "$REPO" --state open --label готово --limit 100 \
   --json number,labels,body --jq '
   map(select(any(.labels[]; .name == "в-работе" or .name == "нужно-решение") | not))
   | sort_by([([.labels[].name | select(test("^p[1-3]$"))] | sort | .[0] // "p9"), .number])
   | .[]
-  | "\(.number)\t\([.labels[].name] | join(","))\t\([(.body // "") | split("\n")[] | select(test("Очередь")) | scan("[Пп]осле((?:(?:\\s*,\\s*|\\s+и\\s+|\\s+)#[0-9]+)+)") | .[0] | scan("#([0-9]+)") | .[0]] | join(","))"')
+  | "\(.number)\t\([.labels[].name] | join(","))\t\(.body | '"$DEPS_JQ"')"')
 
 issue="" pair=no model="" effort="" branch="" over=no
-waiting=0 unread=""   # сколько задач ждут; чьё состояние не прочитано
+waiting=0 unread="" mutual=""   # сколько задач ждут; чьё состояние не прочитано; кто ждёт друг друга
 while IFS=$'\t' read -r num labels deps; do
   [ -n "$num" ] || continue
   by=$(ready_by "$num")
@@ -106,7 +130,16 @@ $OWNER_MARK" > /dev/null || true
     if [ "$dep" = "$num" ]; then say "- #$num: «после #$dep» — ссылка на себя, не ждём"; continue; fi
     case "$(dep_state "$dep")" in
       closed) ;;
-      open) wait=$dep ;;
+      open) wait=$dep
+        # Открытая #dep сама ждёт эту задачу — ловим, а не стоим молча.
+        # Обе в «готово» — пара одна: сказано при первой, вторую не дублируем.
+        if waits_for "$dep" "$num"; then
+          why=" — а #$dep в своей строке «Очередь» ждёт #$num: взаимное ожидание, само не сдвинется"
+          if [[ ", $mutual," != *", #$dep ↔ #$num,"* ]]; then
+            mutual="${mutual:+$mutual, }#$num ↔ #$dep"
+            mutual_note "$num" "$dep"
+          fi
+        fi ;;
       missing) say "- #$num: задачи #$dep нет (удалена или перенесена) — её не ждём" ;;
       *) wait=$dep why=" — не прочитал её состояние (две попытки), жду"; unread="${unread:+$unread, }#$num (о #$dep)" ;;
     esac
@@ -124,6 +157,8 @@ $OWNER_MARK" > /dev/null || true
   issue=$num
   break
 done <<< "$candidates"
+
+[ -z "$mutual" ] || say "Взаимное ожидание: $mutual — нужна правка строки «Очередь» одной из задач; владельцу — комментарий в задаче."
 
 if [ -z "$issue" ]; then
   if [ -n "$unread" ]; then
