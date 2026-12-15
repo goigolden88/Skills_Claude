@@ -66,11 +66,15 @@ jobs:
         env:
           SRC: https://raw.githubusercontent.com/${{ job.workflow_repository }}
         run: |
-          for f in agents/executor.md scripts/queue-pick.sh scripts/run-counters.sh; do
+          for f in agents/executor.md agents/layout.md scripts/queue-pick.sh scripts/run-counters.sh; do
             curl -sfL "$SRC/${{ job.workflow_sha }}/$f" -o "$RUNNER_TEMP/${f##*/}" \
               || { echo "::warning::$f — с main ${{ job.workflow_repository }}: по коммиту workflow не скачался"
                    curl -sfL "$SRC/main/$f" -o "$RUNNER_TEMP/${f##*/}"; }
           done
+          # Правила вёрстки агент читает сам, когда правка меняет экран: своя
+          # папка, открытая ему (--add-dir) — без скриптов запуска рядом.
+          mkdir -p "$RUNNER_TEMP/rules"
+          mv "$RUNNER_TEMP/layout.md" "$RUNNER_TEMP/rules/"
 
       # Выбор задачи и лимиты Ш-07 — до Claude, ходов не тратит. Метка модели
       # (sonnet, opus) — модель; усилия (medium, xhigh) — усилие (Ш-54);
@@ -157,6 +161,7 @@ jobs:
             и ход пропадёт; вместо них — скрипты проекта из списка. Запускай по
             одной за вызов, без `;`, `&&`, `|` и `cd`. Файлы читай и ищи
             инструментами Read, Grep, Glob, правь — Edit, а не cat, grep, ls, wc, sed; число строк — Grep в режиме count.
+            Общие правила вёрстки: ${{ runner.temp }}/rules/layout.md.
 
             ${{ steps.instruction.outputs.text }}
           # Модель, усилие, ходы — по замерам (Ш-19, Ш-31); проект может задать свои.
@@ -166,6 +171,7 @@ jobs:
             --model ${{ steps.pick.outputs.model }}
             --effort ${{ steps.pick.outputs.effort }}
             --max-turns ${{ steps.pick.outputs.turns }}
+            --add-dir ${{ runner.temp }}/rules
             --allowedTools "Read,Edit,Write,Glob,Grep,${{ inputs.project-tools }},Bash(git:*),Bash(gh issue view:*),Bash(gh issue edit:*),Bash(gh issue comment:*),Bash(gh pr list:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr create:*),Bash(gh label list:*)"
             --permission-mode dontAsk
             --disallowedTools "WebFetch,WebSearch,Bash(gh pr merge:*),Bash(git push --force:*),Bash(git push -f:*)"
