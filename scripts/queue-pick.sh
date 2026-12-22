@@ -220,8 +220,8 @@ $LIMIT_MARK"
 fi
 
 case "$model" in
-  sonnet) model_id=claude-sonnet-5-5 ;;
-  opus) model_id=claude-opus-5-5 ;;
+  sonnet) model_id=claude-sonnet-5-6 ;;
+  opus) model_id=claude-opus-5-6 ;;
   *) model_id=$DEFAULT_MODEL ;;
 esac
 
