@@ -136,7 +136,9 @@ jobs:
             Ты в GitHub Action: клон ветки PR на этом коммите готов.
             CLAUDE.md и docs/правила-ревью.md в клоне — с ветки ${{ github.event.repository.default_branch }}, папки .claude нет (Ш-224).
             Команды разрешены списком: по одной за вызов, без `;`, `&&`, `|`
-            и `cd`. Файлы читай и ищи инструментами Read, Grep, Glob.
+            и `cd`. Файлы читай и ищи инструментами Read, Grep, Glob, не `git grep`.
+            `gh pr checks` не вызывай: тебя зовут только на коммит с зелёными
+            «Проверками PR». Обе команды запуск отклоняет.
             Общие правила вёрстки: ${{ runner.temp }}/rules/layout.md.
 
             ${{ steps.instruction.outputs.text }}
