@@ -156,11 +156,14 @@ jobs:
             ${{ steps.pick.outputs.branch }}. Метку `в-работе` поставил запуск.
             Метки, комментарии и PR — через gh.
             Команды разрешены списком: ${{ inputs.project-tools }}, git, gh issue
-            view/edit/comment, gh pr list/view/diff/create, gh label list. Других
+            view/edit/comment (list нет: соседнюю задачу ищи через gh pr list
+            --search, не нашлась — назови словами), gh pr list/view/diff/create, gh label list. Других
             нет (npx, node, sed, python, вывод в файл через `>`): запуск отклонит,
             и ход пропадёт; вместо них — скрипты проекта из списка. Запускай по
             одной за вызов, без `;`, `&&`, `|` и `cd`. Файлы читай и ищи
-            инструментами Read, Grep, Glob, правь — Edit, а не cat, grep, ls, wc, sed; число строк — Grep в режиме count.
+            инструментами Read, Grep, Glob, правь — Edit, а не cat, grep, git grep, ls, wc, sed;
+            число строк — Grep в режиме count; ответ «Omitted long matching line» —
+            Grep с `-o` и шаблоном `.{0,160}слово.{0,160}`.
             Общие правила вёрстки: ${{ runner.temp }}/rules/layout.md.
 
             ${{ steps.instruction.outputs.text }}
