@@ -44,6 +44,11 @@ class Classes(unittest.TestCase):
         low = {**OK, "checks": [{"weight": "мелкая", "text": "Открыть копию"}]}
         self.assertEqual(c.checks(pr("src/app/model.ts", result=low), RULES)[0], ("критическая", "Открыть копию"))
 
+    def test_floor_lifts_only_one(self):
+        many = {**OK, "checks": [{"weight": "мелкая", "text": "Вид"}, {"weight": "важная", "text": "Обмен"}]}
+        self.assertEqual(c.checks(pr("src/app/model.ts", result=many), RULES),
+                         [("критическая", "Обмен"), ("мелкая", "Вид")])
+
     def test_silence_is_not_lowering(self):
         self.assertEqual(c.checks(pr("src/app/model.ts", result=OK), RULES)[0][0], "критическая")
         self.assertEqual(c.checks(pr("src/styles.css", result=OK), RULES), [])
