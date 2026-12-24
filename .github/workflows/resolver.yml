@@ -29,8 +29,9 @@ on:
         type: string
         default: high
       max-turns:
+        description: Предел ходов развязчика; 22–24.12 хватало 21–58 (Штаб, разбор 24.12)
         type: number
-        default: 40
+        default: 80
       wake-queue:
         description: После развязки разбудить очередь исполнителя (Ш-97)
         type: boolean
@@ -164,6 +165,10 @@ jobs:
       - if: steps.check.outputs.go == 'yes'
         uses: anthropics/claude-code-action@v1
         id: claude
+        # Предел ходов мягкий, как у исполнителя (queue.yml): Claude доводит
+        # развязку до пуша, и только потом шаг краснеет. Итог решает шаг «Итог»:
+        # ветка сдвинулась или владельцу написано.
+        continue-on-error: true
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Защита claude-code-action от чужих PR выключена (Ш-217 Штаба, 13.11):
