@@ -46,7 +46,7 @@ jobs:
         env:
           SRC: https://raw.githubusercontent.com/${{ job.workflow_repository }}
         run: |
-          for f in agents/reviewer.md agents/layout.md scripts/review.sh scripts/run-summary.sh scripts/run-counters.sh; do
+          for f in agents/reviewer.md agents/layout.md scripts/review.sh scripts/run-summary.sh scripts/run-counters.sh scripts/classes.py auto/rules.json; do
             curl -sfL "$SRC/${{ job.workflow_sha }}/$f" -o "$RUNNER_TEMP/${f##*/}" \
               || { echo "::warning::$f — с main ${{ job.workflow_repository }}: по коммиту workflow не скачался"
                    curl -sfL "$SRC/main/$f" -o "$RUNNER_TEMP/${f##*/}"; }
@@ -56,7 +56,7 @@ jobs:
           mv "$RUNNER_TEMP/layout.md" "$RUNNER_TEMP/rules/"
           {
             echo 'sums<<END_OF_SUMS'
-            (cd "$RUNNER_TEMP" && sha256sum review.sh run-summary.sh run-counters.sh)
+            (cd "$RUNNER_TEMP" && sha256sum review.sh run-summary.sh run-counters.sh classes.py rules.json)
             echo 'END_OF_SUMS'
           } >> "$GITHUB_OUTPUT"
 
@@ -151,7 +151,7 @@ jobs:
             --allowedTools "Read,Glob,Grep,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(git log:*),Bash(git show:*),Bash(git diff:*)"
             --permission-mode dontAsk
             --disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch,Bash(gh pr comment:*),Bash(gh pr edit:*),Bash(gh pr merge:*),Bash(gh pr review:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(gh api:*),Bash(git push:*),Bash(git commit:*)"
-            --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["можно-сливать","не-сливать"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"severity":{"type":"string","enum":["блокирует","оговорка"]},"text":{"type":"string"}},"required":["severity","text"]}},"advice":{"type":"string"}},"required":["verdict","summary","findings","advice"]}'
+            --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["можно-сливать","не-сливать"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"severity":{"type":"string","enum":["блокирует","оговорка"]},"text":{"type":"string"}},"required":["severity","text"]}},"checks":{"type":"array","items":{"type":"object","properties":{"weight":{"type":"string","enum":["критическая","важная","мелкая"]},"text":{"type":"string"}},"required":["weight","text"]}},"advice":{"type":"string"}},"required":["verdict","summary","findings","checks","advice"]}'
 
       - name: Вердикт
         if: always() && steps.gate.outputs.pr != ''
@@ -159,6 +159,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.gate.outputs.pr }}
           PREV: ${{ steps.gate.outputs.prev }}
+          ISSUE: ${{ steps.gate.outputs.issue }}
+          CLASSES: ${{ runner.temp }}/classes.py
+          AUTO_RULES: ${{ runner.temp }}/rules.json
           RESULT: ${{ steps.claude.outputs.structured_output }}
           SUMS: ${{ steps.files.outputs.sums }}
         run: |

@@ -1,0 +1,25 @@
+{
+  "limits": { "files": 15, "lines": 300 },
+  "never": [
+    { "why": "общее ядро", "weight": "критическая", "re": "^(src/shared|zvonok)(/|$)" },
+    { "why": "конвейер и сборка", "weight": "важная", "re": "^\\.(github|claude)/|^auto/|(^|/)(CLAUDE|AGENTS)(\\.local)?\\.md$|правила-ревью|(^|/)(package(-lock)?\\.json|\\.npmrc|\\.gitmodules|vite\\.config\\.[a-z]+|vitest\\.config\\.[a-z]+|wrangler\\.toml|tsconfig[^/]*\\.json)$" },
+    { "why": "сервер, пуши или запросы наружу", "weight": "важная", "re": "^(server|worker|channels)/|^src/bot/|(^|/)(push|notify|sw|bell|remind[^/]*|net|api|fetch[^/]*|github|token)\\.tsx?$" },
+    { "why": "данные человека", "weight": "критическая", "re": "^src/app/|^src/registry\\.ts$|(^|/)([^/]*[a-z])?([Dd]b|[Ss]tore|[Ss]torage|[Bb]ackup|[Cc]opy|[Ii]mport|[Ee]xport|[Mm]erge|[Ss]ync|[Mm]igrat[a-z]*|[Mm]odel|[Pp]rotocol|[Ss]chema)[^/]*\\.ts$|^src/modules/.*/use[A-Z][^/]*\\.ts$" }
+  ],
+  "text": "(^|/)([Hh]elp(Text)?|changes|newsText)\\.tsx?$|\\.css$|\\.(svg|png|webp)$|^(docs/.*|README)\\.md$",
+  "checks": "\\.test\\.tsx?$|^scripts/(smoke|shots)([./]|$)",
+  "screen": "\\.tsx$|^src/screens/[^/]+\\.ts$|(^|/)labels\\.ts$",
+  "repos": {
+    "Zloty": { "money": "^src/(modules|summary)/|^src/screens/(Month|Capital|Books|Room|Basket|ReceiptSplit|Entries)" },
+    "Trapeza": { "money": "^src/modules/food/(kcal|norm|digest|nutrition|shopping|catalog|portion)" },
+    "Dnevniki": { "money": "^src/modules/health/|^src/summary\\.ts$" },
+    "DeluVremya": { "money": "^src/modules/(time|productivity)/[^/]+\\.ts$" },
+    "TotalUchet": { "money": "^src/(view|reading|ask)/" },
+    "Avto": { "money": "^src/(modules|summary)/[^.]+\\.ts$" },
+    "Magic_Fishki": { "money": "^src/(poker|calc)/", "live": true },
+    "Torg_Sin": { "money": "([Ss]ettle|[Oo]ffer|[Dd]ispute|[Ll]eaders|[Ss]eason|[Cc]ourt|[Ll]ot|[Oo]utcome|[Cc]hoice)", "live": true },
+    "FamilyCore": { "closed": "ядро семьи" },
+    "Zvonok": { "closed": "сервер пушей" },
+    "Skills_Claude": { "closed": "правила конвейера" }
+  }
+}

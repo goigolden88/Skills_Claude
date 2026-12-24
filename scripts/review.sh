@@ -7,7 +7,8 @@
 #     HEAD_REPO, CONCLUSION, RUN_URL, DEFAULT_TURNS, BIG_TURNS.
 #     Выход ($GITHUB_OUTPUT): pr, issue, turns; pr пусто — ревью не нужно.
 #   review.sh post — вердикт Claude в PR. Вход (env): REPO, GH_TOKEN, PR,
-#     HEAD_SHA, RUN_URL, RESULT — ответ Claude заданной формы; пусто — не дошёл.
+#     HEAD_SHA, RUN_URL, RESULT — ответ Claude заданной формы; пусто — не дошёл;
+#     ISSUE — задача; CLASSES — classes.py рядом (Ш-260), AUTO_RULES — его правила.
 #
 # DRY_RUN=1 — только показать решение и текст, без комментариев и меток.
 set -euo pipefail
@@ -110,6 +111,26 @@ pkg_keys() {
            bundleDependencies, bundledDependencies, overrides, resolutions, scripts}' <<< "$raw" 2>/dev/null || echo '!'
 }
 
+# Вход classes.py (Ш-260 Штаба): файлы PR, метки и текст задачи, ответ ревьюера.
+# Пусто — GitHub не ответил: вердикт выйдет без «Проверить человеку» и «Тени».
+class_input() {
+  local pr=$1 files task='{}'
+  files=$(gh api --paginate "repos/$REPO/pulls/$pr/files?per_page=100" \
+    --jq '.[] | {filename, status, additions, deletions, previous_filename}') || return 1
+  if [ -n "${ISSUE:-}" ]; then
+    task=$(gh api "repos/$REPO/issues/$ISSUE" --jq '{labels: [.labels[].name], body: (.body // "")}') || return 1
+  fi
+  jq -cs --arg repo "${REPO#*/}" --argjson task "$task" --argjson result "$RESULT" \
+    '{repo: $repo, files: ., labels: ($task.labels // []), body: ($task.body // ""), result: $result}' <<< "$files"
+}
+
+# Раздел classes.py: checks — «Проверить человеку», shadow — «Тень». Сбой — пусто:
+# вердикт важнее, а сбой виден в логе.
+classes() {
+  python3 "${CLASSES:-$(dirname "${BASH_SOURCE[0]}")/classes.py}" "$1" "$2" \
+    || echo "::warning::classes.py $1 не отработал" >&2
+}
+
 # Строка повторной проверки (Ш-53): ветка изменилась после проверенного коммита.
 again() {
   [ -z "${1:-}" ] || printf '_Повторная проверка: ветка изменилась после проверки коммита %s._' "${1:0:7}"
@@ -156,7 +177,7 @@ gate() {
      | {sha: capture(\"<!-- ревьюер: (?<sha>[0-9a-f]+) -->\").sha,
         verdict: (if startswith(\"**Не сливать**\") then \"$NO\" else \"$OK\" end),
         ci: contains(\"Ревьюер такой PR не читает\"),
-        findings: ([split(\"\\n\")[] | select(startswith(\"- \"))] | join(\"\\n\"))}]")
+        findings: ([split(\"\\n\")[] | select(startswith(\"- \") or startswith(\"* \"))] | join(\"\\n\"))}]")
   seen=$(jq -r 'last.sha // ""' <<< "$verdicts")
   if [ -n "$seen" ] && [ "$seen" = "$HEAD_SHA" ]; then
     say "PR #$pr: коммит ${HEAD_SHA:0:7} уже проверен — пропуск."
@@ -221,10 +242,18 @@ post() {
   fi
 
   # Хоть одна «блокирует» — «Не сливать», что бы ни сказал Claude (Ш-52).
-  local verdict body
+  local verdict body human="" shade="" data
+  data=$(mktemp)
+  if class_input "$PR" > "$data" && [ -s "$data" ]; then
+    human=$(classes checks "$data")
+    shade=$(classes shadow "$data")
+  else
+    say "Список файлов или задача не прочитались — без важности проверок и «Тени»."
+  fi
+  rm -f "$data"
   verdict=$(jq -r --arg ok "$OK" --arg no "$NO" '
     if (.verdict == $no) or any(.findings[]?; .severity == "блокирует") then $no else $ok end' <<< "$RESULT")
-  body=$(jq -r --arg v "$verdict" --arg no "$NO" --arg again "$(again "${PREV:-}")" --arg flags "$(flags "$PR")" '
+  body=$(jq -r --arg v "$verdict" --arg no "$NO" --arg again "$(again "${PREV:-}")" --arg flags "$(flags "$PR")" --arg human "$human" --arg shade "$shade" '
     ([.findings[]? | select(.severity == "блокирует") | "- \(.text)"]) as $block
     | ([.findings[]? | select(.severity != "блокирует") | "- \(.text)"]) as $warn
     | [ (if $v == $no then "**Не сливать**"
@@ -235,9 +264,11 @@ post() {
         (.summary // ""),
         (if ($block | length) > 0 then "", "**Блокирует:**", $block[] else empty end),
         (if ($warn | length) > 0 then "", "**Оговорки:**", $warn[] else empty end),
+        (if $human != "" then "", $human else empty end),
         (if $flags != "" then "", $flags else empty end),
         "",
-        "Совет: \(.advice // "—")"
+        "Совет: \(.advice // "—")",
+        (if $shade != "" then "", "<sub>Тень (сливаете по-прежнему вы): \($shade).</sub>" else empty end)
       ] | join("\n")' <<< "$RESULT")
 
   say "PR #$PR: вердикт — $verdict."

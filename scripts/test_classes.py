@@ -1,0 +1,66 @@
+"""Тесты classes.py: python3 scripts/test_classes.py"""
+import unittest
+
+import classes as c
+
+RULES = c.load_rules()
+
+
+def pr(*names, repo="Avto", minus=0, lines=10, body="", labels=(), result=None, status="modified"):
+    return {"repo": repo, "body": body, "labels": list(labels), "result": result,
+            "files": [{"filename": n, "status": status, "additions": lines, "deletions": minus} for n in names]}
+
+
+OK = {"verdict": "можно-сливать", "findings": [], "checks": []}
+
+
+class Classes(unittest.TestCase):
+    def kind(self, name, repo="Avto", minus=0, **kw):
+        return c.classify({"filename": name, "status": "modified", "additions": 1, "deletions": minus, **kw}, RULES, repo)[0]
+
+    def test_text_is_a(self):
+        for name in ("src/screens/Help.tsx", "src/changes.ts", "src/styles.css", "docs/05-Решения.md"):
+            self.assertEqual(self.kind(name, minus=3), "А", name)
+
+    def test_checks_only_grow(self):
+        self.assertEqual(self.kind("src/screens/help.test.ts"), "А")
+        self.assertEqual(self.kind("scripts/smoke.mjs", minus=1), "В")
+        self.assertEqual(self.kind("src/a.test.ts", status="removed"), "В")
+
+    def test_never(self):
+        for name in ("src/shared", "zvonok", ".github/workflows/ci.yml", "CLAUDE.md", "docs/правила-ревью.md",
+                     "package.json", "src/app/model.ts", "src/notify.ts", "server/src/http.ts", "src/screens/db.ts",
+                     "src/modules/log/import.ts", "src/modules/food/useFood.ts", "src/неведомо.ts"):
+            self.assertEqual(self.kind(name, repo="Trapeza"), "В", name)
+
+    def test_rename_out_of_never(self):
+        self.assertEqual(self.kind("src/screens/Help.tsx", previous_filename="src/app/model.ts"), "В")
+
+    def test_money_wins_over_screen(self):
+        self.assertEqual(self.kind("src/screens/Month.tsx", repo="Zloty"), "В")
+        self.assertEqual(self.kind("src/screens/Plans.tsx"), "Б")
+
+    def test_model_cannot_lower_weight(self):
+        low = {**OK, "checks": [{"weight": "мелкая", "text": "Открыть копию"}]}
+        self.assertEqual(c.checks(pr("src/app/model.ts", result=low), RULES)[0], ("критическая", "Открыть копию"))
+
+    def test_silence_is_not_lowering(self):
+        self.assertEqual(c.checks(pr("src/app/model.ts", result=OK), RULES)[0][0], "критическая")
+        self.assertEqual(c.checks(pr("src/styles.css", result=OK), RULES), [])
+
+    def test_shadow(self):
+        self.assertEqual(c.shadow(pr("src/styles.css", result=OK), RULES), ("А", []))
+        self.assertEqual(c.shadow(pr("src/screens/Plans.tsx", result=OK), RULES)[0], "Б")
+        for no in (pr("src/styles.css", lines=301, result=OK), pr("src/styles.css", repo="FamilyCore", result=OK),
+                   pr("src/styles.css", repo="Новый", result=OK), pr("src/styles.css", repo="Torg_Sin", result=OK),
+                   pr("src/styles.css", result={**OK, "verdict": "не-сливать"}),
+                   pr("src/styles.css", result={**OK, "checks": [{"weight": "важная", "text": "x"}]}),
+                   pr("src/styles.css", body="- **Миграция.** Версия 7, поле добавляется.", result=OK)):
+            would, why = c.shadow(no, RULES)
+            self.assertEqual(would, "", no)
+            self.assertTrue(why)
+        self.assertEqual(c.shadow(pr("src/styles.css", body="- **Миграция.** Нет.", result=OK), RULES)[0], "А")
+
+
+if __name__ == "__main__":
+    unittest.main()
