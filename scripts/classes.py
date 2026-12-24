@@ -76,7 +76,9 @@ def look(data, rules):
 
 
 def checks(data, rules):
-    """Проверки человека: от ревьюера, важность — не ниже границы по путям.
+    """Проверки человека: от ревьюера; граница по путям поднимает одну, самую важную из названных.
+
+    Поднимать все нельзя: критично всё — важность ничего не говорит (`Trapeza#116`: пять из пяти).
 
     Ревьюер проверок не назвал, а граница есть — одна проверка от скрипта: промолчать — тоже занизить."""
     _, floor, _ = look(data, rules)
@@ -86,11 +88,14 @@ def checks(data, rules):
         if not text:
             continue
         weight = each.get("weight") if each.get("weight") in WEIGHTS else "важная"
-        out.append((heavier(weight, floor[0]) if floor else weight, text))
+        out.append((weight, text))
     if floor and not out:
         out.append((floor[0], f"правка трогает: {', '.join(floor[1])} — после обновления открыть приложение, "
                               "записи и числа на месте"))
-    return sorted(out, key=lambda each: -WEIGHTS.index(each[0]))
+    out.sort(key=lambda each: -WEIGHTS.index(each[0]))
+    if floor and out:
+        out[0] = (heavier(out[0][0], floor[0]), out[0][1])
+    return out
 
 
 def migration(body):
