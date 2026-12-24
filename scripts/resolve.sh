@@ -69,9 +69,24 @@ check() {
   out go yes
 }
 
+# Сколько комментариев Claude оставил в PR с начала прогона.
+comments() {
+  gh api "repos/$REPO/issues/$PR/comments?per_page=100" \
+    --jq "[.[] | select(.user.login == \"claude[bot]\" and .created_at >= \"$START\")] | length"
+}
+
 after() {
-  local head said
-  head=$(gh pr view "$PR" -R "$REPO" --json headRefOid --jq .headRefOid)
+  local head said="" i
+  # Коммит развязчика виден в PR не сразу (Magic_Fishki#433, 23.12: через 5 с
+  # GitHub ещё отдавал старый, и владельцу ушло ложное «не справился»):
+  # переспросить до ~30 с. Комментарий развязчика — тоже итог, ждать нечего.
+  for i in 1 2 3 4 5 6 7; do
+    head=$(gh pr view "$PR" -R "$REPO" --json headRefOid --jq .headRefOid)
+    [ "$head" != "$SHA" ] && break
+    said=$(comments)
+    [ "$said" != 0 ] && break
+    [ "$i" = 7 ] || sleep "${AFTER_WAIT:-5}"
+  done
   if [ "$head" != "$SHA" ]; then
     # Ветка сдвинулась — проверенный вердикт устарел до нового ревью (Ш-51).
     say "PR #$PR: развязан, новый коммит ${head:0:7}; старый вердикт снят — ревьюер проверит заново."
@@ -81,8 +96,6 @@ after() {
     fi
     return
   fi
-  said=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" \
-    --jq "[.[] | select(.user.login == \"claude[bot]\" and .created_at >= \"$START\")] | length")
   if [ "$said" != 0 ]; then
     say "PR #$PR: развязчик не уверен — комментарий в PR."
     return
