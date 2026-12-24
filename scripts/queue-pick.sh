@@ -87,6 +87,30 @@ dep_state() {
 say "### Очередь"
 say ""
 
+# «Стоп всё» (Ш-260 Штаба): открытая задача с этой меткой в репо конвейера
+# (STOP_REPO; пусто — проверки нет) — очередь ни в одном проекте ничего не берёт.
+# Метку в чужом репо посторонний не поставит. Не прочиталось с трёх попыток —
+# тоже стоим: ошибка здесь дороже паузы.
+STOP=стоп-всё
+if [ -n "${STOP_REPO:-}" ]; then
+  stop=""
+  for i in 1 2 3; do
+    if stop=$(gh api -X GET "repos/$STOP_REPO/issues" -f state=open -f "labels=$STOP" -f per_page=1 \
+        --jq '.[0].html_url // ""'); then break; fi
+    stop="?"
+    [ "$i" = 3 ] || sleep "${RETRY_PAUSE:-10}"
+  done
+  if [ "$stop" = "?" ]; then
+    say "Не прочитал, стоит ли «$STOP» в $STOP_REPO, — задачу не беру. Очередь проснётся при слиянии PR или новом «готово»."
+    echo "::warning title=Очередь стоит::не прочитал «$STOP» в $STOP_REPO"
+    exit 0
+  elif [ -n "$stop" ]; then
+    say "«$STOP» открыт: $stop — задачу не беру. Закрыть его и снова поставить «готово» — пойдёт дальше."
+    echo "::warning title=Стоп всё::$stop"
+    exit 0
+  fi
+fi
+
 # Кандидаты: «готово» без «в-работе» и «нужно-решение»; порядок — p1, p2, p3,
 # без p, при равных — старший issue. Строка: номер, метки, «после #N» (DEPS_JQ).
 candidates=$(gh issue list -R "$REPO" --state open --label готово --limit 100 \

@@ -1,0 +1,68 @@
+{
+  "limits": {
+    "files": 15,
+    "lines": 300
+  },
+  "never": [
+    {
+      "why": "общее ядро",
+      "weight": "критическая",
+      "re": "^(src/shared|zvonok)(/|$)"
+    },
+    {
+      "why": "конвейер и сборка",
+      "weight": "важная",
+      "re": "^\\.(github|claude)/|^auto/|(^|/)(CLAUDE|AGENTS)(\\.local)?\\.md$|правила-ревью|(^|/)(package(-lock)?\\.json|\\.npmrc|\\.gitmodules|vite\\.config\\.[a-z]+|vitest\\.config\\.[a-z]+|wrangler\\.toml|tsconfig[^/]*\\.json)$"
+    },
+    {
+      "why": "сервер, пуши или запросы наружу",
+      "weight": "важная",
+      "re": "^(server|worker|channels)/|^src/bot/|(^|/)(push|notify|sw|bell|remind[^/]*|net|api|fetch[^/]*|github|token)\\.tsx?$"
+    },
+    {
+      "why": "данные человека",
+      "weight": "критическая",
+      "re": "^src/app/|^src/registry\\.ts$|(^|/)sync/|(^|/)deleted\\.ts$|(^|/)([^/]*[a-z])?([Dd]b|[Ss]tore|[Ss]torage|[Bb]ackup|[Cc]opy|[Ii]mport|[Ee]xport|[Mm]erge|[Ss]ync|[Mm]igrat[a-z]*|[Mm]odel|[Pp]rotocol|[Ss]chema)[^/]*\\.tsx?$|^src/screens/Settings\\.tsx$|^src/(modules|screens)/(.*/)?use[A-Z][^/]*\\.ts$"
+    }
+  ],
+  "text": "(^|/)([Hh]elp(Text)?|changes|newsText)\\.tsx?$|\\.css$|\\.(svg|png|webp)$|^(docs/.*|README)\\.md$",
+  "checks": "\\.test\\.tsx?$|^scripts/(smoke|shots)([./]|$)",
+  "screen": "\\.tsx$|^src/screens/[^/]+\\.ts$|(^|/)labels\\.ts$",
+  "repos": {
+    "Zloty": {
+      "money": "^src/(modules|summary)/|^src/screens/(Month|Capital|Books|Room|Basket|Receipt|Entries|Debts|SortOut|Found|Waiting|Spendable)"
+    },
+    "Trapeza": {
+      "money": "^src/modules/food/|^src/screens/(Kcal|Week|Dishes|Today)"
+    },
+    "Dnevniki": {
+      "money": "^src/modules/(health|cycles)/|^src/modules/content/(content|release)\\.ts$|^src/summary\\.ts$"
+    },
+    "DeluVremya": {
+      "money": "^src/modules/|^src/screens/(summary|review)\\.ts$"
+    },
+    "TotalUchet": {
+      "money": "^src/(view|reading|ask)/"
+    },
+    "Avto": {
+      "money": "^src/(modules|summary)/|^src/screens/(EntryForm|YearTotals|Parkings)"
+    },
+    "Magic_Fishki": {
+      "money": "^src/(poker|calc)/",
+      "live": true
+    },
+    "Torg_Sin": {
+      "money": "^src/rules/|([Ss]ettle|[Oo]ffer|[Dd]ispute|[Ll]eaders|[Ss]eason|[Cc]ourt|[Ll]ot|[Oo]utcome|[Cc]hoice)",
+      "live": true
+    },
+    "FamilyCore": {
+      "closed": "ядро семьи"
+    },
+    "Zvonok": {
+      "closed": "сервер пушей"
+    },
+    "Skills_Claude": {
+      "closed": "правила конвейера"
+    }
+  }
+}

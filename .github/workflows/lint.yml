@@ -3,7 +3,7 @@
 name: Проверка workflow
 on:
   pull_request:
-    paths: ['.github/workflows/**']
+    paths: ['.github/workflows/**', 'scripts/**', 'auto/**']
 permissions:
   contents: read
 jobs:
@@ -15,3 +15,11 @@ jobs:
         with:
           # actionlint не знает job.workflow_* (Ш-134 Штаба).
           args: -color -shellcheck= -pyflakes= -ignore=workflow_(repository|sha)
+  # Классы правок (Ш-260 Штаба) и разбор скриптов bash — до слияния: main
+  # этого репо сразу читают все проекты.
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: for f in scripts/*.sh; do bash -n "$f"; done
+      - run: python3 scripts/test_classes.py
