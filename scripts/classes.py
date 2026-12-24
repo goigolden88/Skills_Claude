@@ -48,11 +48,15 @@ def classify(file, rules, repo):
             return "В", rule["why"], rule["weight"]
     if all(re.search(rules["text"], name) for name in names):
         return "А", "", "мелкая"
+    code = any(re.search(r"\.(tsx?|mjs|js)$", name) for name in names)
+    if code and file.get("writes", False) is not False:
+        why = "пишет в хранилище" if file["writes"] else "дифф не показан — файл слишком большой"
+        return "В", why, "критическая" if file["writes"] else "важная"
     if own.get("money") and any(re.search(own["money"], name) for name in names):
         return "В", "счёт и числа", "критическая"
     if all(re.search(rules["screen"], name) for name in names):
         return "Б", "логика экрана", "мелкая"
-    return "В", "путь, которого правила не знают", "мелкая"
+    return "В", "путь, которого правила не знают", "важная"
 
 
 def look(data, rules):
@@ -91,8 +95,8 @@ def checks(data, rules):
 
 def migration(body):
     """Миграция из блока «Решение» задачи: «Нет» — не держит; названа — держит."""
-    found = re.search(r"\*\*Миграция\.?\*\*[.:]?\s*(.+)", body or "")
-    return bool(found) and not re.match(r"(нет|не нужна|без миграции)\b", found.group(1).strip(), re.I)
+    found = re.findall(r"^[\s>*-]*Миграция[^.:\n]{0,40}[.:]\**[.:]?[ \t]*(.*)$", body or "", re.M | re.I)
+    return any(not re.match(r"(нет|не нужна|не требуется|без миграции)\b", each.strip(), re.I) for each in found)
 
 
 def shadow(data, rules):

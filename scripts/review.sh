@@ -114,20 +114,29 @@ pkg_keys() {
 # Вход classes.py (Ш-260 Штаба): файлы PR, метки и текст задачи, ответ ревьюера.
 # Пусто — GitHub не ответил: вердикт выйдет без «Проверить человеку» и «Тени».
 class_input() {
-  local pr=$1 files task='{}'
-  files=$(gh api --paginate "repos/$REPO/pulls/$pr/files?per_page=100" \
-    --jq '.[] | {filename, status, additions, deletions, previous_filename}') || return 1
+  local pr=$1 dir ok=1
+  dir=$(mktemp -d)
+  echo '{}' > "$dir/task"
+  # writes — в добавленных или убранных строках есть запись в хранилище; null — GitHub не
+  # отдал дифф (большой файл). Тексты — файлами: длинная задача не влезает в аргумент.
+  gh api --paginate "repos/$REPO/pulls/$pr/files?per_page=100" --jq '.[] | {filename, status, additions, deletions,
+    previous_filename, writes: (if .patch then (.patch | split("\n") | any(test("^[+-].*(\\.put\\(|putMany|importAll|\\.delete\\(|indexedDB)"))) else null end)}' \
+    > "$dir/files" || ok=""
   if [ -n "${ISSUE:-}" ]; then
-    task=$(gh api "repos/$REPO/issues/$ISSUE" --jq '{labels: [.labels[].name], body: (.body // "")}') || return 1
+    gh api "repos/$REPO/issues/$ISSUE" --jq '{labels: [.labels[].name], body: (.body // "")}' > "$dir/task" || ok=""
   fi
-  jq -cs --arg repo "${REPO#*/}" --argjson task "$task" --argjson result "$RESULT" \
-    '{repo: $repo, files: ., labels: ($task.labels // []), body: ($task.body // ""), result: $result}' <<< "$files"
+  printf '%s' "$RESULT" > "$dir/result"
+  [ -z "$ok" ] || jq -cs --arg repo "${REPO#*/}" --slurpfile task "$dir/task" --slurpfile result "$dir/result" \
+    '{repo: $repo, files: ., labels: ($task[0].labels // []), body: ($task[0].body // ""), result: $result[0]}' "$dir/files" || ok=""
+  rm -rf "$dir"
+  [ -n "$ok" ]
 }
 
 # Раздел classes.py: checks — «Проверить человеку», shadow — «Тень». Сбой — пусто:
-# вердикт важнее, а сбой виден в логе.
+# вердикт важнее. -I: рядом в RUNNER_TEMP агент мог оставить json.py, и Python
+# выполнил бы его с ключом записи — суммы файлов этого не ловят.
 classes() {
-  python3 "${CLASSES:-$(dirname "${BASH_SOURCE[0]}")/classes.py}" "$1" "$2" \
+  python3 -I "${CLASSES:-$(dirname "${BASH_SOURCE[0]}")/classes.py}" "$1" "$2" \
     || echo "::warning::classes.py $1 не отработал" >&2
 }
 
@@ -242,14 +251,14 @@ post() {
   fi
 
   # Хоть одна «блокирует» — «Не сливать», что бы ни сказал Claude (Ш-52).
-  local verdict body human="" shade="" data
+  local verdict body human="" shade="" data note="Важность проверок не посчиталась: сбой GitHub или скрипта — перед слиянием посмотреть самому."
   data=$(mktemp)
   if class_input "$PR" > "$data" && [ -s "$data" ]; then
     human=$(classes checks "$data")
     shade=$(classes shadow "$data")
-  else
-    say "Список файлов или задача не прочитались — без важности проверок и «Тени»."
   fi
+  # «Тень» отвечает всегда: пусто — значит, скрипт не отработал.
+  if [ -z "$shade" ]; then human=$note; say "$note"; fi
   rm -f "$data"
   verdict=$(jq -r --arg ok "$OK" --arg no "$NO" '
     if (.verdict == $no) or any(.findings[]?; .severity == "блокирует") then $no else $ok end' <<< "$RESULT")
@@ -269,7 +278,7 @@ post() {
         "",
         "Совет: \(.advice // "—")",
         (if $shade != "" then "", "<sub>Тень (сливаете по-прежнему вы): \($shade).</sub>" else empty end)
-      ] | join("\n")' <<< "$RESULT")
+      ] | join("\n") | gsub("<!--"; "< !--")' <<< "$RESULT")
 
   say "PR #$PR: вердикт — $verdict."
   comment "$PR" "$body

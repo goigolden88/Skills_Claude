@@ -61,6 +61,24 @@ class Classes(unittest.TestCase):
             self.assertTrue(why)
         self.assertEqual(c.shadow(pr("src/styles.css", body="- **Миграция.** Нет.", result=OK), RULES)[0], "А")
 
+    def test_migration_forms(self):
+        for yes in ("**Миграция:** версия 7", "- **Миграция данных.** поле", "Миграция: новое хранилище", "**Миграция**: версия 3"):
+            self.assertTrue(c.migration("текст\n" + yes), yes)
+        for no in ("- **Миграция.** Нет.", "**Миграция:** не нужна", "Миграция: нет", "", None, "слово миграция в тексте"):
+            self.assertFalse(c.migration(no), no)
+
+    def test_writes_in_patch(self):
+        for writes, kind in ((True, "В"), (None, "В"), (False, "Б")):
+            self.assertEqual(self.kind("src/screens/Plans.tsx", writes=writes), kind, writes)
+        self.assertEqual(self.kind("src/styles.css", writes=None), "А")
+
+    def test_data_screens(self):
+        for name in ("src/screens/Backup.tsx", "src/screens/Settings.tsx", "src/screens/Import.tsx", "src/sync/ports.ts"):
+            self.assertEqual(c.classify({"filename": name}, RULES, "Avto")[2], "критическая", name)
+
+    def test_unknown_is_important(self):
+        self.assertEqual(c.checks(pr("src/неведомо.ts", result=OK), RULES)[0][0], "важная")
+
 
 if __name__ == "__main__":
     unittest.main()
