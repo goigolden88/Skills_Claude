@@ -138,13 +138,18 @@ $OWNER_MARK" > /dev/null || true
     continue
   fi
   model=""
-  case ",$labels," in *,sonnet,*) model=sonnet ;; *,opus,*) model=opus ;; esac
+  case ",$labels," in *,haiku,*) model=haiku ;; *,sonnet,*) model=sonnet ;; *,opus,*) model=opus ;; esac
   # Усилие (Ш-54): метка medium или xhigh, иначе — из вызова проекта.
   effort=${DEFAULT_EFFORT:-high}
   case ",$labels," in *,medium,*) effort=medium ;; *,xhigh,*) effort=xhigh ;; esac
   # Предел ходов (Ш-46): метка «крупная» — большой, иначе — обычный.
   turns=${DEFAULT_TURNS:-100} big=no
   case ",$labels," in *,крупная,*) turns=${BIG_TURNS:-200} big=yes ;; esac
+  # Предел времени шага (Ш-215): 40 мин, крупной — 60; xhigh думает дольше —
+  # по полчаса сверху (Ш-273: крупная на high шла 57 минут). Задание — 110.
+  minutes=40
+  [ "$big" = yes ] && minutes=60
+  [ "$effort" = xhigh ] && minutes=$((minutes + 30))
   pair=no branch="agent/$num"
   case ",$labels," in *,пара,*) pair=yes branch="agent/$num-${model:-opus}-$effort" ;; esac
 
@@ -244,12 +249,13 @@ $LIMIT_MARK"
 fi
 
 case "$model" in
+  haiku) model_id=claude-haiku-5-5 ;;
   sonnet) model_id=claude-sonnet-5-6 ;;
   opus) model_id=claude-opus-5-6 ;;
   *) model_id=$DEFAULT_MODEL ;;
 esac
 
-say "Берём #$issue: модель $model_id/$effort, предел ходов $turns, ветка $branch, пара: $pair."
+say "Берём #$issue: модель $model_id/$effort, предел ходов $turns и $minutes мин, ветка $branch, пара: $pair."
 # «в-работе» — замок и защита от повтора: задачу, которую прогон не сдвинул,
 # следующий слот не возьмёт (Ш-42).
 dry || gh issue edit "$issue" -R "$REPO" --add-label в-работе > /dev/null
@@ -260,5 +266,6 @@ out effort "$effort"
 out pair "$pair"
 out branch "$branch"
 out turns "$turns"
+out minutes "$minutes"
 out big "$big"
 out over "$over"
