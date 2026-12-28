@@ -11,7 +11,7 @@ def pr(*names, repo="Avto", minus=0, lines=10, body="", labels=(), result=None, 
             "files": [{"filename": n, "status": status, "additions": lines, "deletions": minus} for n in names]}
 
 
-OK = {"verdict": "можно-сливать", "findings": [], "checks": []}
+OK = {"verdict": "можно-сливать", "findings": [], "checks": [], "weakened": {"answer": "нет", "where": ""}}
 
 
 class Classes(unittest.TestCase):
@@ -56,15 +56,25 @@ class Classes(unittest.TestCase):
     def test_shadow(self):
         self.assertEqual(c.shadow(pr("src/styles.css", result=OK), RULES), ("А", []))
         self.assertEqual(c.shadow(pr("src/screens/Plans.tsx", result=OK), RULES)[0], "Б")
-        for no in (pr("src/styles.css", lines=301, result=OK), pr("src/styles.css", repo="FamilyCore", result=OK),
+        for no in (pr("src/styles.css", lines=1501, result=OK), pr("src/styles.css", repo="FamilyCore", result=OK),
                    pr("src/styles.css", repo="Новый", result=OK), pr("src/styles.css", repo="Torg_Sin", result=OK),
                    pr("src/styles.css", result={**OK, "verdict": "не-сливать"}),
-                   pr("src/styles.css", result={**OK, "checks": [{"weight": "важная", "text": "x"}]}),
+                   pr("src/styles.css", result={**OK, "checks": [{"weight": "критическая", "text": "x"}]}),
+                   pr("src/styles.css", repo="Zloty", result=OK), pr("src/app/model.ts", result=OK),
+                   pr("scripts/smoke.mjs", minus=1, result={**OK, "weakened": {"answer": "да", "where": "x"}}),
+                   pr("scripts/smoke.mjs", minus=1, result={"verdict": "можно-сливать", "findings": [], "checks": []}),
+                   pr("scripts/smoke.mjs", minus=1, result=None),
                    pr("src/styles.css", body="- **Миграция.** Версия 7, поле добавляется.", result=OK)):
             would, why = c.shadow(no, RULES)
             self.assertEqual(would, "", no)
             self.assertTrue(why)
         self.assertEqual(c.shadow(pr("src/styles.css", body="- **Миграция.** Нет.", result=OK), RULES)[0], "А")
+
+    def test_shadow_softer(self):
+        """Ш-281: размер до 1500, счёт на экране и прежние проверки с ответом «не ослаблены» не держат."""
+        many = pr(*[f"src/screens/P{i}.tsx" for i in range(20)], lines=70, result=OK)
+        for yes in (many, pr("scripts/smoke.mjs", minus=1, result=OK), pr("src/modules/log/rows.ts", result=OK)):
+            self.assertEqual(c.shadow(yes, RULES), ("Б", []), yes)
 
     def test_migration_forms(self):
         for yes in ("**Миграция:** версия 7", "- **Миграция данных.** поле", "Миграция: новое хранилище", "**Миграция**: версия 3"):

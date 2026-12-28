@@ -32,6 +32,10 @@ def heavier(a, b):
     return a if WEIGHTS.index(a) >= WEIGHTS.index(b) else b
 
 
+OLD_CHECKS = "правит или убирает прежние проверки"
+NUMBERS = "счёт и числа"
+
+
 def classify(file, rules, repo):
     """(класс, почему, важность): А — тексты, вид, новые тесты; Б — экран; В — только человек.
 
@@ -42,7 +46,7 @@ def classify(file, rules, repo):
         # Новый тест и дописанный — А; строка старой проверки убрана или заменена — человеку.
         if file.get("status") != "removed" and not file.get("deletions"):
             return "А", "", "мелкая"
-        return "В", "правит или убирает прежние проверки", "мелкая"
+        return "В", OLD_CHECKS, "мелкая"
     for rule in rules["never"]:
         if any(re.search(rule["re"], name) for name in names):
             return "В", rule["why"], rule["weight"]
@@ -53,7 +57,7 @@ def classify(file, rules, repo):
         why = "пишет в хранилище" if file["writes"] else "дифф не показан — файл слишком большой"
         return "В", why, "критическая" if file["writes"] else "важная"
     if own.get("money") and any(re.search(own["money"], name) for name in names):
-        return "В", "счёт и числа", "критическая"
+        return "В", NUMBERS, "критическая"
     if all(re.search(rules["screen"], name) for name in names):
         return "Б", "логика экрана", "мелкая"
     return "В", "путь, которого правила не знают", "важная"
@@ -105,38 +109,46 @@ def migration(body):
 
 
 def shadow(data, rules):
-    """(слил бы: «А», «Б» или пусто; причины «нет»). Сливает по-прежнему человек."""
+    """(слил бы: «А», «Б» или пусто; причины «нет»). Сливает по-прежнему человек.
+
+    Вопрос — «можно ли отменить, если ошиблись» (Ш-281 Штаба): счёт на экране отменяет возврат PR,
+    испорченную запись — нет. Прежние проверки не держат, если ревьюер прямо ответил «не ослаблены»."""
     own = rules["repos"].get(data["repo"])
     if own is None:
         return "", ["для репо нет правил"]
     if own.get("closed"):
         return "", [own["closed"] + " — никогда само"]
     worst, _, why = look(data, rules)
+    result = data.get("result")
     no = []
+    if own.get("hold"):
+        no.append(own["hold"])
     for (kind, reason), files in why.items():
-        if kind == "В":
+        if reason == OLD_CHECKS:
+            answer = ((result or {}).get("weakened") or {}).get("answer")
+            if answer != "нет":
+                no.append("прежние проверки ослаблены" if answer == "да"
+                          else "ревьюер не ответил, ослаблены ли прежние проверки")
+        elif kind == "В" and reason != NUMBERS:
             more = f" и ещё {len(files) - 1}" if len(files) > 1 else ""
             no.append(f"{reason} (`{files[0]}`{more})")
     if own.get("live"):
         no.append("живая игра с сервером")
     lines = sum((f.get("additions") or 0) + (f.get("deletions") or 0) for f in data["files"])
-    if len(data["files"]) > rules["limits"]["files"]:
-        no.append(f"файлов {len(data['files'])}, предел {rules['limits']['files']}")
     if lines > rules["limits"]["lines"]:
         no.append(f"строк {lines}, предел {rules['limits']['lines']}")
     if "нужно-решение" in data.get("labels", []):
         no.append("задача ждёт решения")
     if migration(data.get("body")):
         no.append("в задаче есть миграция данных")
-    result = data.get("result")
     if result is not None:
         if result.get("verdict") != "можно-сливать" or any(
                 each.get("severity") == "блокирует" for each in result.get("findings") or []):
             no.append("ревьюер против")
-        heavy = [weight for weight, _ in checks(data, rules) if weight != "мелкая"]
-        if heavy:
-            no.append(f"нужна проверка человека — {heavy[0]}")
-    return ("" if no else worst), no
+        # Вес самого ревьюера, без границы по путям: данные и так держат, а счёт на экране — нет.
+        if any(each.get("weight") == "критическая" for each in result.get("checks") or []):
+            no.append("нужна проверка человека — критическая")
+    return ("" if no else "А" if worst == "А" else "Б"), no
 
 
 def main(argv):
@@ -155,7 +167,7 @@ def main(argv):
             print("**Проверить человеку:**\n" + "\n".join(f"* {weight}: {text}" for weight, text in found))
     else:
         would, no = shadow(data, rules)
-        kind = {"А": "тексты, вид, новые проверки", "Б": "логика экрана"}.get(would)
+        kind = {"А": "тексты, вид, новые проверки", "Б": "экран и счёт на нём"}.get(would)
         print(f"слил бы, класс {would} — {kind}" if would else "не слил бы: " + "; ".join(no[:4])
               + (f"; и ещё {len(no) - 4}" if len(no) > 4 else ""))
     return 0

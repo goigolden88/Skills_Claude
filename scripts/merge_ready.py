@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Кнопка «слить готовые» (Ш-281, Ш-284 Штаба): нажимает человек, сливает скрипт. Без Claude.
+
+  merge_ready.py list   — что слилось бы и что нет, с причиной
+  merge_ready.py merge  — слить; ключ — MERGE_TOKEN (служебный ключ запуска не разбудил бы выкладку)
+
+Берёт PR бота, у которого вердикт «можно сливать» стоит на последнем коммите, проверки зелёные и
+слияние чистое. Держит то, что возвратом PR не отменить, и правку самого конвейера: миграцию данных,
+`.github`, инструкции агентов, зависимости, ослабленные проверки. Критическую проверку человеку не
+держит — называет: она стоит почти в каждом вердикте. Репо — из auto/rules.json, кроме закрытых.
+Вход (env): GH_TOKEN, OWNER, STOP_REPO; REPOS — через пробел, вместо всех.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+import classes
+
+BOT = "claude[bot]"
+ACTIONS = "github-actions[bot]"
+GREEN = {"success", "skipped", "neutral"}
+
+
+def api(path, *args, token=None):
+    env = {**os.environ, "GH_TOKEN": token} if token else None
+    done = subprocess.run(["gh", "api", path, *args], capture_output=True, text=True, env=env)
+    if done.returncode:
+        raise RuntimeError((done.stderr or done.stdout).strip().splitlines()[-1][:200])
+    return json.loads(done.stdout) if done.stdout.strip() else None
+
+
+def pages(path):
+    out, n = [], 1
+    while True:
+        part = api(f"{path}{'&' if '?' in path else '?'}per_page=100&page={n}")
+        part = part.get("check_runs", []) if isinstance(part, dict) else part
+        out += part
+        if len(part) < 100:
+            return out
+        n += 1
+
+
+def verdict(comments):
+    """Последний вердикт скрипта ревьюера: (коммит, текст); нет — (None, "")."""
+    for each in reversed(comments):
+        found = re.search(r"<!-- ревьюер: ([0-9a-f]{40}) -->", each["body"])
+        if each["user"]["login"] == ACTIONS and found:
+            return found[1], each["body"]
+    return None, ""
+
+
+def reasons(pull, comments, runs, task):
+    """Почему не сливать; пусто — можно. Чего не знаем, то держит."""
+    if (pull["head"]["repo"] or {}).get("full_name") != pull["base"]["repo"]["full_name"]:
+        return ["ветка из чужой копии репо"]
+    if pull["user"]["login"] != BOT:
+        return ["PR сессии, а не исполнителя"]
+    if pull["draft"]:
+        return ["черновик"]
+    no = []
+    sha, text = verdict(comments)
+    if not sha:
+        no.append("вердикта ещё нет")
+    elif sha != pull["head"]["sha"]:
+        no.append("вердикт на прошлый коммит")
+    elif not text.startswith("**Можно сливать**") or "можно-сливать" not in [l["name"] for l in pull["labels"]]:
+        no.append("ревьюер против")
+    if "**Прежние проверки ослаблены:**" in text:
+        no.append("прежние проверки ослаблены")
+    marked = re.search(r"\*\*Скрипт отметил:\*\* (?:PR трогает )?(.+?)(?: — |$)", text, re.M)
+    if marked:
+        no.append(marked[1])
+    if task is None:
+        no.append("не нашёл задачу — не знаю, есть ли миграция данных")
+    elif classes.migration(task):
+        no.append("миграция данных: обратно не отменить")
+    if not any(run["conclusion"] == "success" for run in runs):
+        no.append("проверки не проходили")
+    elif any(run["status"] != "completed" for run in runs):
+        no.append("проверки ещё идут")
+    elif any(run["conclusion"] not in GREEN for run in runs):
+        no.append("проверки красные")
+    state = pull.get("mergeable_state")
+    if state != "clean":
+        no.append({"dirty": "конфликт с main", "behind": "отстал от main"}.get(state, "GitHub не даёт слить"))
+    return no
+
+
+def critical(text):
+    return re.findall(r"^\* критическая: (.+)$", text, re.M)
+
+
+def fresh(repo, number):
+    """PR с посчитанным слиянием: GitHub считает его не сразу."""
+    for _ in range(8):
+        pull = api(f"repos/{repo}/pulls/{number}")
+        if pull.get("mergeable_state") != "unknown":
+            break
+        time.sleep(float(os.environ.get("PAUSE", 4)))
+    return pull
+
+
+def task_of(repo, pull):
+    found = re.search(r"(?:closes|fixes|resolves)\s+#(\d+)", pull["body"] or "", re.I)
+    return (api(f"repos/{repo}/issues/{found[1]}")["body"] or "") if found else None
+
+
+def one_repo(repo, merge, say):
+    taken = set()
+    ready = 0
+    for number in sorted(each["number"] for each in pages(f"repos/{repo}/pulls?state=open")):
+        link = f"[{repo.split('/')[1]}#{number}](https://github.com/{repo}/pull/{number})"
+        try:
+            pull = fresh(repo, number)
+            sha = pull["head"]["sha"]
+            comments = pages(f"repos/{repo}/issues/{number}/comments")
+            no = reasons(pull, comments, pages(f"repos/{repo}/commits/{sha}/check-runs"), task_of(repo, pull))
+            files = {name for f in pages(f"repos/{repo}/pulls/{number}/files")
+                     for name in (f["filename"], f.get("previous_filename")) if name}
+            if not no and files & taken:
+                no = ["правит те же файлы, что слитый перед ним, — нажать ещё раз после новой проверки"]
+            title = f"{link} {pull['title']}"
+            if no:
+                say(f"- не беру: {title} — {'; '.join(no)}")
+                continue
+            if merge:
+                # sha — сливается ровно проверенный коммит: появился новый — GitHub откажет.
+                api(f"repos/{repo}/pulls/{number}/merge", "-X", "PUT", "-f", f"sha={sha}",
+                    "-f", "merge_method=merge", token=os.environ["MERGE_TOKEN"])
+            taken |= files
+            ready += 1
+            say(f"- **{'слит' if merge else 'готов'}:** {title}")
+            for text in critical(verdict(comments)[1]):
+                say(f"  - проверить: {text}")
+        except (RuntimeError, KeyError, TypeError) as error:
+            say(f"- не вышло: {link} — {error}")
+    return ready
+
+
+def stopped():
+    where = os.environ.get("STOP_REPO")
+    return where and api(f"repos/{where}/issues?state=open&labels=%D1%81%D1%82%D0%BE%D0%BF-%D0%B2%D1%81%D1%91&per_page=1")
+
+
+def main(argv):
+    if argv not in (["list"], ["merge"]):
+        print(__doc__, file=sys.stderr)
+        return 2
+    merge = argv == ["merge"]
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+
+    def say(line):
+        print(line, flush=True)
+        if path:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+
+    if merge and not os.environ.get("MERGE_TOKEN"):
+        say("Нет ключа `MERGE_TOKEN` — слить нечем. Список показывает и без него.")
+        return 1
+    if merge and stopped():
+        say("Открыта задача «стоп-всё» — ничего не сливаю.")
+        return 1
+    rules = classes.load_rules()["repos"]
+    repos = os.environ.get("REPOS", "").split() or [name for name, own in rules.items() if not own.get("closed")]
+    say("### Слито" if merge else "### Готово к слиянию")
+    ready, failed = 0, 0
+    for name in repos:
+        try:
+            ready += one_repo(f"{os.environ['OWNER']}/{name}", merge, say)
+        except RuntimeError as error:
+            failed += 1
+            say(f"- не прочитал {name}: {error}")
+    say(f"\nВсего {'слито' if merge else 'готово'}: {ready}.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -276,6 +276,8 @@ post() {
         (if $human != "" then "", $human else empty end),
         (if $flags != "" then "", $flags else empty end),
         "",
+        (if .weakened.answer == "да" then "**Прежние проверки ослаблены:** \(.weakened.where)", ""
+         elif .weakened.answer == "нет" then "Прежние проверки не ослаблены.", "" else empty end),
         "Совет: \(.advice // "—")",
         (if $shade != "" then "", "<sub>Тень (сливаете по-прежнему вы): \($shade).</sub>" else empty end)
       ] | join("\n") | gsub("<!--"; "< !--")' <<< "$RESULT")
