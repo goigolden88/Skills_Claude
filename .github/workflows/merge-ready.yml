@@ -1,0 +1,46 @@
+name: Слить готовые
+
+# Кнопка человека (Ш-281, Ш-284 Штаба): Actions → «Слить готовые» → Run workflow.
+# Сначала «показать список», потом «слить». Агенты и сессии её не нажимают.
+# Сливает ключ MERGE_TOKEN из среды `knopka` (доступна только ветке main): слияние
+# служебным ключом запуска не разбудило бы выкладку сайта и очередь.
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: Что сделать
+        type: choice
+        options: [показать список, слить]
+        default: показать список
+
+permissions:
+  contents: read
+
+concurrency:
+  group: merge-ready
+  cancel-in-progress: false
+
+jobs:
+  list:
+    if: inputs.what != 'слить'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/merge_ready.py list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+  merge:
+    if: inputs.what == 'слить' && github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: knopka
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/merge_ready.py merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_TOKEN: ${{ secrets.MERGE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          STOP_REPO: ${{ github.repository }}

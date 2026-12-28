@@ -1,7 +1,6 @@
 {
   "limits": {
-    "files": 15,
-    "lines": 300
+    "lines": 1500
   },
   "never": [
     {
@@ -30,6 +29,7 @@
   "screen": "\\.tsx$|^src/screens/[^/]+\\.ts$|(^|/)labels\\.ts$",
   "repos": {
     "Zloty": {
+      "hold": "деньги",
       "money": "^src/(modules|summary)/|^src/screens/(Month|Capital|Books|Room|Basket|Receipt|Entries|Debts|SortOut|Found|Waiting|Spendable)"
     },
     "Trapeza": {
@@ -52,6 +52,7 @@
       "live": true
     },
     "Torg_Sin": {
+      "hold": "деньги",
       "money": "^src/rules/|([Ss]ettle|[Oo]ffer|[Dd]ispute|[Ll]eaders|[Ss]eason|[Cc]ourt|[Ll]ot|[Oo]utcome|[Cc]hoice)",
       "live": true
     },

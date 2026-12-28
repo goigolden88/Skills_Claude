@@ -179,7 +179,7 @@ jobs:
             --add-dir ${{ runner.temp }}/rules
             --allowedTools "Read,Edit,Write,Glob,Grep,${{ inputs.project-tools }},Bash(git:*),Bash(gh issue view:*),Bash(gh issue edit:*),Bash(gh issue comment:*),Bash(gh pr list:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr create:*),Bash(gh label list:*)"
             --permission-mode dontAsk
-            --disallowedTools "WebFetch,WebSearch,Bash(gh pr merge:*),Bash(git push --force:*),Bash(git push -f:*)"
+            --disallowedTools "WebFetch,WebSearch,Bash(gh pr merge:*),Bash(git push --force:*),Bash(git push -f:*),Bash(git push origin main:*),Bash(git push -u origin main:*),Bash(git push origin HEAD:main:*),Bash(git push origin HEAD:refs/heads/main:*)"
 
       # Замер прогона (Ш-19, Ш-31): ходы и время — из итога Claude Code, а не
       # со слов агента; команды, в которых ему отказали, — чтобы править
