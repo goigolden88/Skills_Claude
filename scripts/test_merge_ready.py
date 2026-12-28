@@ -95,7 +95,7 @@ class Ready(unittest.TestCase):
     def run_main(self, env):
         seen, lines = [], []
 
-        def one(repo, merge, say):
+        def one(repo, merge, say, named=None):
             seen.append((repo, m.READ["token"]))
             return 0
 
@@ -123,6 +123,57 @@ class Ready(unittest.TestCase):
                 {"workflow_id": 2, "created_at": "1", "status": "completed", "conclusion": "failure"}]
         with mock.patch.dict(m.READ, {"token": "key"}), mock.patch.object(m, "pages", lambda path: runs):
             self.assertEqual([r["conclusion"] for r in m.checks("o/Kot", SHA)], ["success", "failure"])
+
+    def named(self, title="Слить: Avto#5@aaaaaaa", app=None, pull=None, runs=RUNS, owner="o", issue=None):
+        """Заявка целиком, до слияния: (код, слитые адреса, что сказано)."""
+        calls, lines = [], []
+
+        def api(path, *args, token=None):
+            if path.endswith("/merge"):
+                calls.append(path)
+                return {}
+            if path == "ISSUE":
+                return issue or {"user": {"login": owner}, "performed_via_github_app": app}
+            if "/issues/4" in path:
+                return {"body": "Миграция: нет"}
+            base = {**copy.deepcopy(PULL), "state": "open", "merged_at": None}
+            base["base"]["ref"] = "main"
+            return {**base, **(pull or {})}
+
+        def pages(path):
+            return said(TEXT) if path.endswith("/comments") else runs if path.endswith("/check-runs") else [{"filename": "a"}]
+
+        env = {"MERGE_TOKEN": "key", "OWNER": "o", "ISSUE": "ISSUE", "TITLE": title}
+        with mock.patch.object(m, "api", api), mock.patch.object(m, "pages", pages), \
+                mock.patch.dict(os.environ, env, clear=True), mock.patch("builtins.print", lambda line, **_: lines.append(line)):
+            code = m.main(["named"])
+        return code, calls, "\n".join(lines)
+
+    def test_named_merges_only_named(self):
+        self.assertEqual(self.named()[:2], (0, ["repos/o/Avto/pulls/5/merge"]))
+
+    def test_named_session_pull(self):
+        mine = {"user": {"login": "o"}, "labels": []}
+        self.assertEqual(self.named(pull=mine)[1], ["repos/o/Avto/pulls/5/merge"])
+        red = [{"status": "completed", "conclusion": "failure"}, *RUNS]
+        for name, got in {
+            "красные": self.named(pull=mine, runs=red), "нет проверок": self.named(pull=mine, runs=[]),
+            "конфликт": self.named(pull={**mine, "mergeable_state": "dirty"}), "черновик": self.named(pull={**mine, "draft": True}),
+            "чужой": self.named(pull={"user": {"login": "x"}}),
+            "не в main": self.named(pull={**mine, "base": {"ref": "dev", "repo": {"full_name": "o/Avto"}}}),
+        }.items():
+            self.assertEqual(got[1], [], name)
+            self.assertIn("не беру", got[2], name)
+
+    def test_named_holds(self):
+        for name, got in {
+            "создала сессия": self.named(app={"slug": "claude"}), "создал другой": self.named(owner="x"),
+            "GitHub не сказал кем": self.named(issue={"user": {"login": "o"}}),
+            "новый коммит": self.named("Слить: Avto#5@bbbbbbb"), "без коммита": self.named("Слить: Avto#5"),
+            "закрытый репо": self.named("Слить: FamilyCore#5@aaaaaaa"), "незнакомый": self.named("Слить: Chuzhoy#5@aaaaaaa"),
+            "ревьюер против": self.named(pull={"labels": []}), "уже слит": self.named(pull={"state": "closed", "merged_at": "2026"}),
+        }.items():
+            self.assertEqual(got[1], [], name)
 
 
 if __name__ == "__main__":

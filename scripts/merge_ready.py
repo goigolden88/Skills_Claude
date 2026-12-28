@@ -10,6 +10,9 @@
 держит — называет: она стоит почти в каждом вердикте. Репо — из auto/rules.json: `repos` без `closed`
 и `button` — игры, для которых нет правил «Тени». `private` — репо не видно служебному ключу запуска,
 читает его MERGE_TOKEN (Issues и Actions — Read).
+
+`named` — одно касание (Ш-287): человек открыл готовую ссылку и создал задачу «Слить: Avto#5@1a2b3c4»;
+сливаются только названные PR ровно на названном коммите, PR сессии — тоже.
 Вход (env): GH_TOKEN, OWNER, STOP_REPO; REPOS — через пробел, вместо всех.
 """
 import json
@@ -67,6 +70,34 @@ def verdict(comments):
     return None, ""
 
 
+def state_reasons(pull, runs):
+    """Проверки и состояние PR: общее для PR исполнителя и сессии."""
+    no = []
+    if not any(run["conclusion"] == "success" for run in runs):
+        no.append("проверки не проходили")
+    elif any(run["status"] != "completed" for run in runs):
+        no.append("проверки ещё идут")
+    elif any(run["conclusion"] not in GREEN for run in runs):
+        no.append("проверки красные")
+    state = pull.get("mergeable_state")
+    if state != "clean":
+        no.append({"dirty": "конфликт с main", "behind": "отстал от main"}.get(state, "GitHub не даёт слить"))
+    return no
+
+
+def session_reasons(pull, runs):
+    """PR сессии: ревьюера у него нет, поэтому берётся только названный человеком (Ш-287 Штаба)."""
+    if (pull["head"]["repo"] or {}).get("full_name") != pull["base"]["repo"]["full_name"]:
+        return ["ветка из чужой копии репо"]
+    if pull["user"]["login"] != os.environ["OWNER"]:
+        return ["PR чужого человека"]
+    if pull["draft"]:
+        return ["черновик"]
+    if pull["base"]["ref"] != "main":
+        return ["PR не в main"]
+    return state_reasons(pull, runs)
+
+
 def reasons(pull, comments, runs, task):
     """Почему не сливать; пусто — можно. Чего не знаем, то держит."""
     if (pull["head"]["repo"] or {}).get("full_name") != pull["base"]["repo"]["full_name"]:
@@ -92,16 +123,7 @@ def reasons(pull, comments, runs, task):
         no.append("не нашёл задачу — не знаю, есть ли миграция данных")
     elif classes.migration(task):
         no.append("миграция данных: обратно не отменить")
-    if not any(run["conclusion"] == "success" for run in runs):
-        no.append("проверки не проходили")
-    elif any(run["status"] != "completed" for run in runs):
-        no.append("проверки ещё идут")
-    elif any(run["conclusion"] not in GREEN for run in runs):
-        no.append("проверки красные")
-    state = pull.get("mergeable_state")
-    if state != "clean":
-        no.append({"dirty": "конфликт с main", "behind": "отстал от main"}.get(state, "GitHub не даёт слить"))
-    return no
+    return no + state_reasons(pull, runs)
 
 
 def critical(text):
@@ -123,16 +145,25 @@ def task_of(repo, pull):
     return (api(f"repos/{repo}/issues/{found[1]}")["body"] or "") if found else None
 
 
-def one_repo(repo, merge, say):
+def one_repo(repo, merge, say, named=None):
+    """Все открытые PR исполнителя; `named` — {номер: начало коммита}: только они, и PR сессии тоже."""
     taken = set()
     ready = 0
-    for number in sorted(each["number"] for each in pages(f"repos/{repo}/pulls?state=open")):
+    for number in sorted(named or (each["number"] for each in pages(f"repos/{repo}/pulls?state=open"))):
         link = f"[{repo.split('/')[1]}#{number}](https://github.com/{repo}/pull/{number})"
         try:
             pull = fresh(repo, number)
             sha = pull["head"]["sha"]
+            if named and pull["state"] != "open":
+                say(f"- уже {'слит' if pull['merged_at'] else 'закрыт'}: {link} {pull['title']}")
+                continue
             comments = pages(f"repos/{repo}/issues/{number}/comments")
-            no = reasons(pull, comments, checks(repo, sha), task_of(repo, pull))
+            if named and not sha.startswith(named[number]):
+                no = ["после ссылки в PR появился новый коммит — нужна новая ссылка"]
+            elif named and pull["user"]["login"] != BOT:
+                no = session_reasons(pull, checks(repo, sha))
+            else:
+                no = reasons(pull, comments, checks(repo, sha), task_of(repo, pull))
             files = {name for f in pages(f"repos/{repo}/pulls/{number}/files")
                      for name in (f["filename"], f.get("previous_filename")) if name}
             if not no and files & taken:
@@ -155,17 +186,30 @@ def one_repo(repo, merge, say):
     return ready
 
 
+def asked(title):
+    """Заявка «Слить: Avto#5@1a2b3c4, …» → {репо: {номер: начало коммита}}."""
+    out = {}
+    for repo, number, sha in re.findall(r"([A-Za-z_]+)#(\d+)@([0-9a-f]{7,40})\b", title):
+        out.setdefault(repo, {})[int(number)] = sha
+    return out
+
+
+def by_human(issue):
+    """Заявку создал сам хозяин на GitHub. Созданное сессией подписано приложением — его не берём."""
+    return issue["user"]["login"] == os.environ["OWNER"] and issue.get("performed_via_github_app", "нет поля") is None
+
+
 def stopped():
     where = os.environ.get("STOP_REPO")
     return where and api(f"repos/{where}/issues?state=open&labels=%D1%81%D1%82%D0%BE%D0%BF-%D0%B2%D1%81%D1%91&per_page=1")
 
 
 def main(argv):
-    if argv not in (["list"], ["merge"]):
+    if argv not in (["list"], ["merge"], ["named"]):
         print(__doc__, file=sys.stderr)
         return 2
-    merge = argv == ["merge"]
-    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    merge = argv != ["list"]
+    path = os.environ.get("REPORT") or os.environ.get("GITHUB_STEP_SUMMARY")
 
     def say(line):
         print(line, flush=True)
@@ -181,8 +225,20 @@ def main(argv):
         return 1
     rules = classes.load_rules()
     button = rules.get("button", {})
-    repos = os.environ.get("REPOS", "").split() or [
-        *(name for name, own in rules["repos"].items() if not own.get("closed")), *button]
+    known = [*(name for name, own in rules["repos"].items() if not own.get("closed")), *button]
+    repos, named = os.environ.get("REPOS", "").split() or known, {}
+    if argv == ["named"]:
+        if not by_human(api(os.environ["ISSUE"])):
+            say("Заявку создал не человек — ничего не сливаю.")
+            return 1
+        named = asked(os.environ["TITLE"])
+        repos = [name for name in named if name in known]
+        for name in named:
+            if name not in known:
+                say(f"- не беру: {name} — кнопка этот репо не сливает")
+        if not repos:
+            say("В заголовке нет ни одного PR вида `Avto#5@1a2b3c4` — сливать нечего.")
+            return 1
     say("### Слито" if merge else "### Готово к слиянию")
     ready, failed = 0, 0
     for name in repos:
@@ -191,7 +247,7 @@ def main(argv):
             say(f"- не прочитал {name}: репо закрытое, а ключа `MERGE_TOKEN` нет")
             continue
         try:
-            ready += one_repo(f"{os.environ['OWNER']}/{name}", merge, say)
+            ready += one_repo(f"{os.environ['OWNER']}/{name}", merge, say, named.get(name))
         except RuntimeError as error:
             failed += 1
             say(f"- не прочитал {name}: {error}")
