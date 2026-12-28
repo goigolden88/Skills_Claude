@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Кнопка «слить готовые» (Ш-281, Ш-284 Штаба): нажимает человек, сливает скрипт. Без Claude.
+"""Кнопка «слить готовые» (Ш-281, Ш-285, Ш-286 Штаба): нажимает человек, сливает скрипт. Без Claude.
 
   merge_ready.py list   — что слилось бы и что нет, с причиной
   merge_ready.py merge  — слить; ключ — MERGE_TOKEN (служебный ключ запуска не разбудил бы выкладку)
@@ -7,7 +7,9 @@
 Берёт PR бота, у которого вердикт «можно сливать» стоит на последнем коммите, проверки зелёные и
 слияние чистое. Держит то, что возвратом PR не отменить, и правку самого конвейера: миграцию данных,
 `.github`, инструкции агентов, зависимости, ослабленные проверки. Критическую проверку человеку не
-держит — называет: она стоит почти в каждом вердикте. Репо — из auto/rules.json, кроме закрытых.
+держит — называет: она стоит почти в каждом вердикте. Репо — из auto/rules.json: `repos` без `closed`
+и `button` — игры, для которых нет правил «Тени». `private` — репо не видно служебному ключу запуска,
+читает его MERGE_TOKEN (Issues и Actions — Read).
 Вход (env): GH_TOKEN, OWNER, STOP_REPO; REPOS — через пробел, вместо всех.
 """
 import json
@@ -22,9 +24,11 @@ import classes
 BOT = "claude[bot]"
 ACTIONS = "github-actions[bot]"
 GREEN = {"success", "skipped", "neutral"}
+READ = {"token": None}  # чем читать репо; None — служебный ключ запуска
 
 
 def api(path, *args, token=None):
+    token = token or READ["token"]
     env = {**os.environ, "GH_TOKEN": token} if token else None
     done = subprocess.run(["gh", "api", path, *args], capture_output=True, text=True, env=env)
     if done.returncode:
@@ -36,11 +40,22 @@ def pages(path):
     out, n = [], 1
     while True:
         part = api(f"{path}{'&' if '?' in path else '?'}per_page=100&page={n}")
-        part = part.get("check_runs", []) if isinstance(part, dict) else part
+        part = (part.get("check_runs") or part.get("workflow_runs") or []) if isinstance(part, dict) else part
         out += part
         if len(part) < 100:
             return out
         n += 1
+
+
+def checks(repo, sha):
+    """Проверки коммита. Своему ключу GitHub не отдаёт check-runs — в закрытом репо берём прогоны
+    Actions, последний у каждого workflow."""
+    if not READ["token"]:
+        return pages(f"repos/{repo}/commits/{sha}/check-runs")
+    last = {}
+    for run in sorted(pages(f"repos/{repo}/actions/runs?head_sha={sha}"), key=lambda run: run["created_at"]):
+        last[run["workflow_id"]] = run
+    return list(last.values())
 
 
 def verdict(comments):
@@ -117,7 +132,7 @@ def one_repo(repo, merge, say):
             pull = fresh(repo, number)
             sha = pull["head"]["sha"]
             comments = pages(f"repos/{repo}/issues/{number}/comments")
-            no = reasons(pull, comments, pages(f"repos/{repo}/commits/{sha}/check-runs"), task_of(repo, pull))
+            no = reasons(pull, comments, checks(repo, sha), task_of(repo, pull))
             files = {name for f in pages(f"repos/{repo}/pulls/{number}/files")
                      for name in (f["filename"], f.get("previous_filename")) if name}
             if not no and files & taken:
@@ -164,16 +179,24 @@ def main(argv):
     if merge and stopped():
         say("Открыта задача «стоп-всё» — ничего не сливаю.")
         return 1
-    rules = classes.load_rules()["repos"]
-    repos = os.environ.get("REPOS", "").split() or [name for name, own in rules.items() if not own.get("closed")]
+    rules = classes.load_rules()
+    button = rules.get("button", {})
+    repos = os.environ.get("REPOS", "").split() or [
+        *(name for name, own in rules["repos"].items() if not own.get("closed")), *button]
     say("### Слито" if merge else "### Готово к слиянию")
     ready, failed = 0, 0
     for name in repos:
+        READ["token"] = os.environ.get("MERGE_TOKEN") if button.get(name, {}).get("private") else None
+        if button.get(name, {}).get("private") and not READ["token"]:
+            say(f"- не прочитал {name}: репо закрытое, а ключа `MERGE_TOKEN` нет")
+            continue
         try:
             ready += one_repo(f"{os.environ['OWNER']}/{name}", merge, say)
         except RuntimeError as error:
             failed += 1
             say(f"- не прочитал {name}: {error}")
+        finally:
+            READ["token"] = None
     say(f"\nВсего {'слито' if merge else 'готово'}: {ready}.")
     return 1 if failed else 0
 

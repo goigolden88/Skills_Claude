@@ -92,6 +92,38 @@ class Ready(unittest.TestCase):
         with mock.patch.dict(os.environ, {"MERGE_TOKEN": "", "GITHUB_STEP_SUMMARY": ""}):
             self.assertEqual(m.main(["merge"]), 1)
 
+    def run_main(self, env):
+        seen, lines = [], []
+
+        def one(repo, merge, say):
+            seen.append((repo, m.READ["token"]))
+            return 0
+
+        rules = {"repos": {"Avto": {}, "FamilyCore": {"closed": "ядро"}},
+                 "button": {"Otdel_Ubytiya": {}, "Kot": {"private": True}}}
+        with mock.patch.object(m, "one_repo", one), mock.patch.object(m.classes, "load_rules", lambda: rules), \
+                mock.patch.dict(os.environ, {"OWNER": "o", **env}, clear=True), \
+                mock.patch("builtins.print", lambda line, **_: lines.append(line)):
+            code = m.main(["list"])
+        return code, seen, "\n".join(lines)
+
+    def test_private_read_by_key_only(self):
+        code, seen, _ = self.run_main({"MERGE_TOKEN": "key"})
+        self.assertEqual((code, seen), (0, [("o/Avto", None), ("o/Otdel_Ubytiya", None), ("o/Kot", "key")]))
+        self.assertIsNone(m.READ["token"])
+
+    def test_private_named_without_key(self):
+        code, seen, text = self.run_main({})
+        self.assertEqual((code, [repo for repo, _ in seen]), (0, ["o/Avto", "o/Otdel_Ubytiya"]))
+        self.assertIn("не прочитал Kot", text)
+
+    def test_private_checks_last_run(self):
+        runs = [{"workflow_id": 1, "created_at": "2", "status": "completed", "conclusion": "success"},
+                {"workflow_id": 1, "created_at": "1", "status": "completed", "conclusion": "failure"},
+                {"workflow_id": 2, "created_at": "1", "status": "completed", "conclusion": "failure"}]
+        with mock.patch.dict(m.READ, {"token": "key"}), mock.patch.object(m, "pages", lambda path: runs):
+            self.assertEqual([r["conclusion"] for r in m.checks("o/Kot", SHA)], ["success", "failure"])
+
 
 if __name__ == "__main__":
     unittest.main()
