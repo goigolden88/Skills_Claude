@@ -65,5 +65,15 @@
     "Skills_Claude": {
       "closed": "правила конвейера"
     }
+  },
+  "button": {
+    "Otdel_Ubytiya": {},
+    "PoteheChas": {},
+    "Koleso": {
+      "private": true
+    },
+    "Kot": {
+      "private": true
+    }
   }
 }
