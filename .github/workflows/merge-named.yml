@@ -1,0 +1,42 @@
+name: Слить по ссылке
+
+# Одно касание (Ш-287 Штаба): сессия присылает ссылку на готовую задачу «Слить: Avto#5@1a2b3c4»,
+# человек жмёт Create — сливаются только названные PR, ровно на названных коммитах.
+# Задачу, созданную сессией, скрипт не берёт: GitHub подписывает её приложением.
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  merge:
+    if: >-
+      startsWith(github.event.issue.title, 'Слить:') && github.actor == github.repository_owner &&
+      github.event.issue.user.login == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: knopka
+    concurrency:
+      group: merge-ready
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE: repos/${{ github.repository }}/issues/${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/merge_ready.py named
+        env:
+          MERGE_TOKEN: ${{ secrets.MERGE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          STOP_REPO: ${{ github.repository }}
+          TITLE: ${{ github.event.issue.title }}
+          REPORT: report.md
+      - if: always()
+        run: |
+          [ -s report.md ] || echo "Скрипт упал, ничего не сказав, — смотрите запуск." > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          gh api "$ISSUE/comments" -F body=@report.md --silent
+          gh api -X PATCH "$ISSUE" -f state=closed --silent
